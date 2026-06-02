@@ -1,0 +1,80 @@
+name: 'Busbar — org auth (GitHub OIDC)'
+description: 'Authenticate to a Busbar-broker-equipped Salesforce org using only a GitHub OIDC token — no stored credentials. The Rust port of the `busbar org auth github` sf plugin.'
+author: 'busbar.agency'
+branding:
+  icon: 'key'
+  color: 'green'
+
+# The caller job MUST grant `permissions: id-token: write` so the runner exposes
+# the OIDC request endpoint. The org must have the Busbar broker installed and an
+# active trust rule for this repository/workflow. No secret/refresh token is used.
+inputs:
+  target-instance:
+    description: 'Instance URL of the org running the Busbar broker (e.g. https://my.my.salesforce.com).'
+    required: true
+  eca-client-id:
+    description: 'Consumer key of the BusbarGitHubEca in the broker org (non-secret). Defaults to $ECA_CLIENT_ID / $BUSBAR_ECA_CLIENT_ID.'
+    required: false
+    default: ''
+  token-handler:
+    description: 'OAuth token-exchange handler developer name.'
+    required: false
+    default: 'BBGitHubTokenExchangeHandler'
+  oidc-audience:
+    description: 'Audience to request the OIDC token for. Defaults to target-instance (binds the token to this org).'
+    required: false
+    default: ''
+  alias:
+    description: 'Optionally register the resulting session as this local `sf` alias (for steps that shell out to the managed Salesforce CLI).'
+    required: false
+    default: ''
+  set-default:
+    description: 'Set the registered alias as the default `sf` target-org.'
+    required: false
+    default: 'true'
+  version:
+    description: 'sf-auth release tag to download. "latest" resolves the most recent release.'
+    required: false
+    default: 'latest'
+  binary-repo:
+    description: 'GitHub repo that publishes the sf-auth binary releases.'
+    required: false
+    default: 'busbar-actions/actions-dist'
+
+outputs:
+  instance-url:
+    description: 'The Salesforce instance URL the session is valid for.'
+    value: ${{ steps.auth.outputs.instance-url }}
+  alias:
+    description: 'The registered sf alias (empty if none).'
+    value: ${{ steps.auth.outputs.alias }}
+
+# The binary owns the flow: fetch the runner OIDC token, preflight its claims,
+# perform the RFC 8693 token exchange at the broker, then write the (masked)
+# SF_ACCESS_TOKEN + SF_INSTANCE_URL to GITHUB_ENV so subsequent steps in this job
+# pick up the session — and optionally register an `sf` alias. No stored creds.
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up sf-auth
+      uses: busbar-actions/setup@main
+      with:
+        binary: sf-auth
+        version: ${{ inputs.version }}
+        binary-repo: ${{ inputs.binary-repo }}
+
+    - name: Authenticate via GitHub OIDC
+      id: auth
+      shell: bash
+      env:
+        INPUT_TARGET_INSTANCE: ${{ inputs.target-instance }}
+        INPUT_ECA_CLIENT_ID: ${{ inputs.eca-client-id }}
+        INPUT_TOKEN_HANDLER: ${{ inputs.token-handler }}
+        INPUT_OIDC_AUDIENCE: ${{ inputs.oidc-audience }}
+        INPUT_ALIAS: ${{ inputs.alias }}
+        INPUT_SET_DEFAULT: ${{ inputs.set-default }}
+        # Non-secret ECA key fallbacks + the runner OIDC endpoint (present when
+        # the caller job grants id-token: write).
+        ECA_CLIENT_ID: ${{ env.ECA_CLIENT_ID }}
+        BUSBAR_ECA_CLIENT_ID: ${{ env.BUSBAR_ECA_CLIENT_ID }}
+      run: sf-auth
