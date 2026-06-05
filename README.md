@@ -14,12 +14,18 @@ It is **the OIDC entrypoint** for the busbar-actions suite: run it once at the t
 of a job, and every subsequent busbar action step in that job picks up the
 resulting short-lived Salesforce session.
 
-This is a **node20 JavaScript action** (dependency-free — only Node built-ins).
-A thin `main.js` downloads the `sf-auth` binary (via the `gh` CLI) and runs it to
-mint the session; a **`post:` hook (`post.js`, `post-if: always()`) automatically
-revokes + zeroizes the session at job end**. You therefore **no longer need a
-separate `org-auth-cleanup` step** — that step is now optional, kept only as
-belt-and-suspenders for callers who want an explicit mid-job revoke.
+This is a **thin composite action**: it installs the `sf-auth` binary and runs
+it; the Rust binary owns the whole flow.
+
+**Cleanup:** a composite action cannot run an automatic `post:` step (GitHub only
+allows `post:` for JavaScript/Docker actions), so `org-auth` does **not**
+auto-revoke. That's fine by design — the busbar action **binaries never use this
+handoff path**: each self-mints **and** revokes its own token in-process
+(`busbar-auth` `dispose`), so their cleanup is automatic with zero handoff. Use
+`org-auth` only for **ad-hoc shell steps** that need a session/alias; the token is
+short-lived, masked, and on an ephemeral runner. To revoke it explicitly at job
+end, add a final `if: always()` shell step that runs `sf-auth` with
+`INPUT_MODE=revoke` (see the example below).
 
 ## Prefer each action's built-in in-process OIDC (no token handoff)
 
@@ -163,23 +169,28 @@ steps via the masked `SF_ACCESS_TOKEN` env var.
   it stays job-local (it is not a workflow output and does not cross to other
   jobs).
 
-### Token lifecycle / automatic cleanup
+### Token lifecycle / cleanup
 
-This is a **node20 JavaScript action**, so it registers a **`post:` cleanup hook**
-that runs at job end (`post-if: always()`, so it fires even on failure/cancel).
-During the job the minted token is **handed off** to downstream steps via
-`GITHUB_ENV`, so it must **not** be revoked mid-job (that would break the steps
-that depend on it). At job end, `post.js` re-runs the same `sf-auth` binary in
-**revoke mode** (`INPUT_MODE=revoke`), which POSTs the token to the org's
-`/services/oauth2/revoke` and zeroizes it — so the handed-off OIDC session never
-outlives the job. There is now a **guaranteed server-side revoke attempt at job
-end**.
+`org-auth` is a **composite action**, and composite actions cannot run an
+automatic `post:` cleanup (GitHub only allows `post:` for JavaScript/Docker
+actions). So `org-auth` mints + hands off the session but does **not** itself
+revoke it. The minted token is short-lived, masked, written only to `GITHUB_ENV`
+(job-local, never a workflow output), and the runner is ephemeral.
 
-The cleanup is **best-effort**: a missing session or binary is a clean no-op, and
-a failed revoke is a warning (the session is short-lived and expires on its own),
-so it **never fails your job**. Because revoke is automatic, the separate
-`busbar-actions/org-auth-cleanup` step is **optional** — keep it only if you want
-an additional explicit revoke (e.g. to clear an `sf` alias mid-job).
+The busbar action **binaries never use this handoff** — they self-mint **and**
+revoke in-process (`busbar-auth` `dispose`), so for them cleanup is automatic with
+zero handoff. Use `org-auth` only for **ad-hoc shell steps**, and revoke the
+handed-off session yourself at job end with a final `if: always()` shell step that
+runs the same `sf-auth` binary in **revoke mode**:
+
+```yaml
+      - name: Revoke the org-auth session at job end
+        if: always()
+        shell: bash
+        env:
+          INPUT_MODE: revoke
+        run: sf-auth   # sf-auth is on PATH from org-auth's setup step
+```
 
 ## Observability
 

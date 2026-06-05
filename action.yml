@@ -41,27 +41,53 @@ inputs:
     required: false
     default: 'busbar-actions/actions-dist'
 
-# For a JavaScript action, outputs are written by the binary directly to
-# $GITHUB_OUTPUT (there is no composite `value:` mapping). The binary emits
-# `instance-url` and `alias` itself.
 outputs:
   instance-url:
     description: 'The Salesforce instance URL the session is valid for.'
+    value: ${{ steps.auth.outputs.instance-url }}
   alias:
     description: 'The registered sf alias (empty if none).'
+    value: ${{ steps.auth.outputs.alias }}
 
-# node20 JavaScript action (dependency-free — only Node built-ins). main.js
-# downloads the sf-auth binary via the `gh` CLI and runs it to mint the session;
-# the binary owns the flow: fetch the runner OIDC token, preflight its claims,
-# perform the RFC 8693 token exchange at the org, then write the (masked)
-# SF_ACCESS_TOKEN + SF_INSTANCE_URL to GITHUB_ENV so subsequent steps in this job
-# pick up the session — and optionally register an `sf` alias. No stored creds.
+# Thin composite: install the sf-auth binary and run it. The Rust binary owns the
+# whole flow — fetch the runner OIDC token, preflight its claims, perform the RFC
+# 8693 token exchange in the Busbar-equipped org, write the (masked)
+# SF_ACCESS_TOKEN + SF_INSTANCE_URL to GITHUB_ENV so subsequent shell steps in
+# this job can use the session, and optionally register an `sf` alias. No stored
+# credentials.
 #
-# post.js runs at job end (post-if: always()) and re-runs the SAME binary in
-# revoke mode to revoke + zeroize the session — so callers do NOT need a separate
-# org-auth-cleanup step. The cleanup is best-effort and never fails the job.
+# HANDOFF + CLEANUP: org-auth is the ONE deliberate handoff path — it writes the
+# session to GITHUB_ENV for OTHER steps. A composite action cannot run an
+# automatic post: cleanup (only JS/Docker actions can), so org-auth does NOT
+# auto-revoke. This is fine by design: the busbar action BINARIES never use this
+# path — each self-mints AND revokes its own token in-process (busbar-auth
+# dispose), so their cleanup is automatic with zero handoff. Use org-auth only for
+# ad-hoc shell steps that need a session/alias; the token is short-lived, masked,
+# and on an ephemeral runner. To revoke it explicitly, add a final
+# `if: always()` shell step that runs `sf-auth` with `INPUT_MODE=revoke`.
 runs:
-  using: 'node20'
-  main: 'main.js'
-  post: 'post.js'
-  post-if: 'always()'
+  using: 'composite'
+  steps:
+    - name: Install the sf-auth binary from actions-dist
+      uses: busbar-actions/setup@main
+      with:
+        binary: sf-auth
+        version: ${{ inputs.version }}
+        binary-repo: ${{ inputs.binary-repo }}
+
+    - name: Exchange the GitHub OIDC token for a session in the Busbar-equipped org (RFC 8693) and hand it off to the job
+      id: auth
+      shell: bash
+      env:
+        INPUT_TARGET_INSTANCE: ${{ inputs.target-instance }}
+        INPUT_ECA_CLIENT_ID: ${{ inputs.eca-client-id }}
+        INPUT_TOKEN_HANDLER: ${{ inputs.token-handler }}
+        INPUT_OIDC_AUDIENCE: ${{ inputs.oidc-audience }}
+        INPUT_ALIAS: ${{ inputs.alias }}
+        INPUT_SET_DEFAULT: ${{ inputs.set-default }}
+        ECA_CLIENT_ID: ${{ env.ECA_CLIENT_ID }}
+        BUSBAR_ECA_CLIENT_ID: ${{ env.BUSBAR_ECA_CLIENT_ID }}
+      run: |
+        set -euo pipefail
+        echo "▶ Exchanging the GitHub OIDC token for a short-lived session in the Busbar-equipped org '${INPUT_TARGET_INSTANCE}' (RFC 8693)${INPUT_ALIAS:+, registering sf alias '$INPUT_ALIAS'} — the binary writes the masked session to GITHUB_ENV + the outputs"
+        sf-auth
