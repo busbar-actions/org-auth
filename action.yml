@@ -1,19 +1,19 @@
-name: 'Busbar — org auth (GitHub OIDC)'
-description: 'Authenticate to a Busbar-broker-equipped Salesforce org using only a GitHub OIDC token — no stored credentials. The Rust port of the `busbar org auth github` sf plugin.'
+name: 'Busbar — exchange the GitHub OIDC token for a session in the Busbar-equipped Salesforce org'
+description: 'Exchange the GitHub OIDC token for a short-lived session in a Busbar-equipped Salesforce org (Busbar installed and trust established) — no stored credentials. The Rust port of the `busbar org auth github` sf plugin.'
 author: 'busbar.agency'
 branding:
   icon: 'key'
   color: 'green'
 
 # The caller job MUST grant `permissions: id-token: write` so the runner exposes
-# the OIDC request endpoint. The org must have the Busbar broker installed and an
+# the OIDC request endpoint. The org must have the Busbar package installed and an
 # active trust rule for this repository/workflow. No secret/refresh token is used.
 inputs:
   target-instance:
-    description: 'Instance URL of the org running the Busbar broker (e.g. https://my.my.salesforce.com).'
+    description: 'Instance URL of the Busbar-equipped org (e.g. https://my.my.salesforce.com).'
     required: true
   eca-client-id:
-    description: 'Consumer key of the BusbarGitHubEca in the broker org (non-secret). Defaults to $ECA_CLIENT_ID / $BUSBAR_ECA_CLIENT_ID.'
+    description: 'Consumer key of the BusbarGitHubEca in the Busbar-equipped org (non-secret). Defaults to $ECA_CLIENT_ID / $BUSBAR_ECA_CLIENT_ID.'
     required: false
     default: ''
   token-handler:
@@ -41,40 +41,27 @@ inputs:
     required: false
     default: 'busbar-actions/actions-dist'
 
+# For a JavaScript action, outputs are written by the binary directly to
+# $GITHUB_OUTPUT (there is no composite `value:` mapping). The binary emits
+# `instance-url` and `alias` itself.
 outputs:
   instance-url:
     description: 'The Salesforce instance URL the session is valid for.'
-    value: ${{ steps.auth.outputs.instance-url }}
   alias:
     description: 'The registered sf alias (empty if none).'
-    value: ${{ steps.auth.outputs.alias }}
 
-# The binary owns the flow: fetch the runner OIDC token, preflight its claims,
-# perform the RFC 8693 token exchange at the broker, then write the (masked)
+# node20 JavaScript action (dependency-free — only Node built-ins). main.js
+# downloads the sf-auth binary via the `gh` CLI and runs it to mint the session;
+# the binary owns the flow: fetch the runner OIDC token, preflight its claims,
+# perform the RFC 8693 token exchange at the org, then write the (masked)
 # SF_ACCESS_TOKEN + SF_INSTANCE_URL to GITHUB_ENV so subsequent steps in this job
 # pick up the session — and optionally register an `sf` alias. No stored creds.
+#
+# post.js runs at job end (post-if: always()) and re-runs the SAME binary in
+# revoke mode to revoke + zeroize the session — so callers do NOT need a separate
+# org-auth-cleanup step. The cleanup is best-effort and never fails the job.
 runs:
-  using: 'composite'
-  steps:
-    - name: Set up sf-auth
-      uses: busbar-actions/setup@main
-      with:
-        binary: sf-auth
-        version: ${{ inputs.version }}
-        binary-repo: ${{ inputs.binary-repo }}
-
-    - name: Authenticate via GitHub OIDC
-      id: auth
-      shell: bash
-      env:
-        INPUT_TARGET_INSTANCE: ${{ inputs.target-instance }}
-        INPUT_ECA_CLIENT_ID: ${{ inputs.eca-client-id }}
-        INPUT_TOKEN_HANDLER: ${{ inputs.token-handler }}
-        INPUT_OIDC_AUDIENCE: ${{ inputs.oidc-audience }}
-        INPUT_ALIAS: ${{ inputs.alias }}
-        INPUT_SET_DEFAULT: ${{ inputs.set-default }}
-        # Non-secret ECA key fallbacks + the runner OIDC endpoint (present when
-        # the caller job grants id-token: write).
-        ECA_CLIENT_ID: ${{ env.ECA_CLIENT_ID }}
-        BUSBAR_ECA_CLIENT_ID: ${{ env.BUSBAR_ECA_CLIENT_ID }}
-      run: sf-auth
+  using: 'node20'
+  main: 'main.js'
+  post: 'post.js'
+  post-if: 'always()'
