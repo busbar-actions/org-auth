@@ -68,14 +68,14 @@ outputs:
 runs:
   using: 'composite'
   steps:
-    - name: Install the sf-auth binary from actions-dist
+    - name: Install binary
       uses: busbar-actions/setup@main
       with:
         binary: sf-auth
         version: ${{ inputs.version }}
         binary-repo: ${{ inputs.binary-repo }}
 
-    - name: Exchange the GitHub OIDC token for a session in the Busbar-equipped org (RFC 8693) and hand it off to the job
+    - name: Authenticate
       id: auth
       shell: bash
       env:
@@ -89,5 +89,5 @@ runs:
         BUSBAR_ECA_CLIENT_ID: ${{ env.BUSBAR_ECA_CLIENT_ID }}
       run: |
         set -euo pipefail
-        echo "▶ Exchanging the GitHub OIDC token for a short-lived session in the Busbar-equipped org '${INPUT_TARGET_INSTANCE}' (RFC 8693)${INPUT_ALIAS:+, registering sf alias '$INPUT_ALIAS'} — the binary writes the masked session to GITHUB_ENV + the outputs"
+        echo "Exchanging the GitHub OIDC token for a short-lived session in the Busbar-equipped org '${INPUT_TARGET_INSTANCE}' (RFC 8693)${INPUT_ALIAS:+, registering sf alias '$INPUT_ALIAS'} — the binary writes the masked session to GITHUB_ENV + the outputs"
         sf-auth
