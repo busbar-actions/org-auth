@@ -122,7 +122,7 @@ steps:
       target-instance: https://my-domain.my.salesforce.com
       # optional:
       # eca-client-id: ${{ vars.BUSBAR_ECA_CLIENT_ID }}   # else baked default / $ECA_CLIENT_ID
-      # token-handler: BBGitHubTokenExchangeHandler
+      # token-handler: GitHubTokenExchangeHandler
       # oidc-audience: <defaults to target-instance>
       # alias: my-org                                      # also register a local `sf` alias
       # set-default: 'true'
@@ -139,7 +139,7 @@ steps:
 |-------------------|----------|-------------------------------|-------------|
 | `target-instance` | yes      | —                             | Instance URL of the Busbar-equipped org (e.g. `https://my.my.salesforce.com`). |
 | `eca-client-id`   | no       | `''` (baked PBO default)      | Consumer key of the `BusbarGitHubEca` in the Busbar-equipped org (non-secret). Falls back to `$ECA_CLIENT_ID` / `$BUSBAR_ECA_CLIENT_ID`, then a baked default. |
-| `token-handler`   | no       | `BBGitHubTokenExchangeHandler`| OAuth token-exchange handler developer name. |
+| `token-handler`   | no       | `GitHubTokenExchangeHandler`| OAuth token-exchange handler developer name. |
 | `oidc-audience`   | no       | `''` (→ `target-instance`)    | Audience to request the OIDC token for. Defaults to `target-instance`, binding the token to this org so a leaked token is unusable elsewhere. |
 | `alias`           | no       | `''`                          | Optionally register the resulting session as this local `sf` alias for steps that shell out to the managed Salesforce CLI. |
 | `set-default`     | no       | `'true'`                      | Set the registered alias as the default `sf` target-org. |

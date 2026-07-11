@@ -19,7 +19,7 @@ inputs:
   token-handler:
     description: 'OAuth token-exchange handler developer name.'
     required: false
-    default: 'BBGitHubTokenExchangeHandler'
+    default: 'GitHubTokenExchangeHandler'
   oidc-audience:
     description: 'Audience to request the OIDC token for. Defaults to target-instance (binds the token to this org).'
     required: false
@@ -33,13 +33,13 @@ inputs:
     required: false
     default: 'true'
   version:
-    description: 'sf-auth release tag to download. "latest" resolves the most recent release.'
+    description: 'Release tag of the sf-auth binary. Falls back to env.BUSBAR_ACTION_VERSION, then "latest".'
     required: false
-    default: 'latest'
+    default: ''
   binary-repo:
-    description: 'GitHub repo that publishes the sf-auth binary releases.'
+    description: 'GitHub repo hosting prebuilt binary releases. Falls back to env.BUSBAR_ACTION_REPO, then busbar-actions/actions-dist.'
     required: false
-    default: 'busbar-actions/actions-dist'
+    default: ''
 
 outputs:
   instance-url:
@@ -72,8 +72,8 @@ runs:
       uses: busbar-actions/setup@main
       with:
         binary: sf-auth
-        version: ${{ inputs.version }}
-        binary-repo: ${{ inputs.binary-repo }}
+        version: ${{ inputs.version || env.BUSBAR_ACTION_VERSION || 'latest' }}
+        binary-repo: ${{ inputs.binary-repo || env.BUSBAR_ACTION_REPO || 'busbar-actions/actions-dist' }}
 
     - name: Authenticate
       id: auth
